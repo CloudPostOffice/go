@@ -1,4 +1,4 @@
-module github.com/CloudPostOffice/go-sdk
+module github.com/CloudPostOffice/go
 
 go 1.21
 

@@ -1,40 +1,40 @@
-// device1 sends a direct message to device2.
-// Run tests/device2 first so device2 is already listening.
+// postbox1 sends a direct message to postbox2.
+// Run tests/postbox2 first so postbox2 is already listening.
 //
 // Usage (env vars loaded from .env.test by run_all, or set manually):
 //
-//	go run ./tests/device1
+//	go run ./tests/postbox1
 package main
 
 import (
 	"fmt"
 	"os"
 
-	cpo "github.com/CloudPostOffice/go-sdk"
+	cpo "github.com/CloudPostOffice/go"
 )
 
 func main() {
-	baseURL := envOrDefault("CPO_BASE_URL", "https://cloudpostoffice.com")
-	deviceID := requireEnv("CPO_TEST_DEVICE_1_ID")
-	deviceSecret := requireEnv("CPO_TEST_DEVICE_1_SECRET")
-	targetID := requireEnv("CPO_TEST_DEVICE_2_ID")
+	baseURL := envOrDefault("CPO_BASE_URL", "http://localhost:3000")
+	postboxID := requireEnv("CPO_TEST_POSTBOX_1_ID")
+	postboxSecret := requireEnv("CPO_TEST_POSTBOX_1_SECRET")
+	targetID := requireEnv("CPO_TEST_POSTBOX_2_ID")
 
 	if err := cpo.Configure(cpo.Config{BaseURL: baseURL}); err != nil {
 		fmt.Fprintln(os.Stderr, "Configure error:", err)
 		os.Exit(1)
 	}
 
-	d1, err := cpo.NewDevice(deviceID, deviceSecret)
+	p1, err := cpo.NewPostbox(postboxID, postboxSecret)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "NewDevice error:", err)
+		fmt.Fprintln(os.Stderr, "NewPostbox error:", err)
 		os.Exit(1)
 	}
 
-	if err := d1.Send(targetID, "Hello from Device 1!"); err != nil {
+	if err := p1.Send(targetID, "Hello from Postbox 1!"); err != nil {
 		fmt.Fprintln(os.Stderr, "Failed to send:", err)
 		os.Exit(1)
 	}
-	d1.Disconnect()
+	p1.Disconnect()
 	fmt.Println("Message sent.")
 }
 

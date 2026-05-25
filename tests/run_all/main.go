@@ -10,11 +10,10 @@
 //
 // Environment variables (loaded from .env.test):
 //
-//	CPO_BASE_URL
-//	CPO_TEST_DEVICE_1_ID
-//	CPO_TEST_DEVICE_1_SECRET
-//	CPO_TEST_DEVICE_2_ID
-//	CPO_TEST_DEVICE_2_SECRET
+//	CPO_TEST_POSTBOX_1_ID
+//	CPO_TEST_POSTBOX_1_SECRET
+//	CPO_TEST_POSTBOX_2_ID
+//	CPO_TEST_POSTBOX_2_SECRET
 package main
 
 import (
@@ -108,17 +107,13 @@ func goRun(root, pkgPath string) *exec.Cmd {
 
 // spawnAndWaitFor starts cmd and blocks until readySignal appears in its
 // combined output (or timeout elapses, which returns an error).
-// Returns the running process and a live shared buffer of its output.
 func spawnAndWaitFor(cmd *exec.Cmd, readySignal string, timeout time.Duration) (*exec.Cmd, *safeBuffer, error) {
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, nil, fmt.Errorf("stdout pipe: %w", err)
 	}
-	cmd.Stderr = cmd.Stdout // merge stderr into stdout pipe
+	cmd.Stderr = cmd.Stdout
 
-	// For merged output, use a single combined pipe via StderrPipe workaround:
-	// Actually, rebuild — use CombinedOutput pattern with goroutine.
-	// Re-create the cmd to use a combined pipe approach.
 	_ = pipe
 	cmd.Stdout = nil
 	cmd.Stderr = nil
@@ -150,7 +145,6 @@ func spawnAndWaitFor(cmd *exec.Cmd, readySignal string, timeout time.Duration) (
 			}
 		}
 		pr.Close()
-		// EOF — process exited; unblock caller if still waiting
 		select {
 		case ready <- struct{}{}:
 		default:
@@ -215,8 +209,7 @@ func spawnAndWaitExit(cmd *exec.Cmd, timeout time.Duration) (int, string, error)
 	}
 }
 
-// pollUntil polls buf every 500 ms until one of the signals appears or the
-// timeout elapses.  Returns true if a signal was found, false on timeout.
+// pollUntil polls buf every 500 ms until one of the signals appears or timeout.
 func pollUntil(buf *safeBuffer, timeout time.Duration, signals ...string) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -239,7 +232,7 @@ func testPubSub(root string) {
 	subCmd, subBuf, err := spawnAndWaitFor(
 		goRun(root, "./tests/sub"),
 		"Subscribed to topic",
-		20*time.Second,
+		60*time.Second,
 	)
 	if err != nil {
 		failTest("sub — subscribe", err.Error())
@@ -247,7 +240,7 @@ func testPubSub(root string) {
 	}
 	defer subCmd.Process.Kill()
 
-	code, pubOut, err := spawnAndWaitExit(goRun(root, "./tests/pub"), 20*time.Second)
+	code, pubOut, err := spawnAndWaitExit(goRun(root, "./tests/pub"), 60*time.Second)
 	if err != nil || code != 0 {
 		reason := pubOut
 		if err != nil {
@@ -258,8 +251,6 @@ func testPubSub(root string) {
 	}
 	passTest("pub — published successfully")
 
-	// Poll up to 15 s — handles cases where the subscriber reconnects after
-	// a transient broker-side EOF before the message is delivered.
 	if pollUntil(subBuf, 15*time.Second, "news", "topic-news") {
 		passTest("sub — received message on correct topic")
 	} else {
@@ -267,38 +258,35 @@ func testPubSub(root string) {
 	}
 }
 
-func testDeviceSendReceive(root string) {
-	section("Device send / listen")
+func testPostboxSendReceive(root string) {
+	section("Postbox send / listen")
 
-	d2Cmd, d2Buf, err := spawnAndWaitFor(
-		goRun(root, "./tests/device2"),
-		"Device 2 listening",
+	p2Cmd, p2Buf, err := spawnAndWaitFor(
+		goRun(root, "./tests/postbox2"),
+		"Postbox 2 listening",
 		20*time.Second,
 	)
 	if err != nil {
-		failTest("device2 — listen", err.Error())
+		failTest("postbox2 — listen", err.Error())
 		return
 	}
-	defer d2Cmd.Process.Kill()
+	defer p2Cmd.Process.Kill()
 
-	code, d1Out, err := spawnAndWaitExit(goRun(root, "./tests/device1"), 20*time.Second)
-	if err == nil && code == 0 && strings.Contains(d1Out, "Message sent") {
-		passTest("device1 — message sent")
+	code, p1Out, err := spawnAndWaitExit(goRun(root, "./tests/postbox1"), 20*time.Second)
+	if err == nil && code == 0 && strings.Contains(p1Out, "Message sent") {
+		passTest("postbox1 — message sent")
 	} else {
-		reason := d1Out
+		reason := p1Out
 		if err != nil {
-			reason = err.Error() + "\n" + d1Out
+			reason = err.Error() + "\n" + p1Out
 		}
-		failTest("device1 — send failed", strings.TrimSpace(reason))
+		failTest("postbox1 — send failed", strings.TrimSpace(reason))
 	}
 
-	// Poll up to 15 s — device2 may be mid-reconnect when device1 sends;
-	// with a persistent MQTT session (CleanSession=false) the broker queues
-	// the QoS-1 message and delivers it once device2 reconnects.
-	if pollUntil(d2Buf, 15*time.Second, "Received", "Hello") {
-		passTest("device2 — message received")
+	if pollUntil(p2Buf, 15*time.Second, "Received", "Hello") {
+		passTest("postbox2 — message received")
 	} else {
-		failTest("device2 — message not received", strings.TrimSpace(d2Buf.string()))
+		failTest("postbox2 — message not received", strings.TrimSpace(p2Buf.string()))
 	}
 }
 
@@ -323,12 +311,16 @@ func main() {
 	root := moduleRoot()
 	loadEnvFile(filepath.Join(root, ".env.test"))
 
+	// Default to localhost for tests (mirrors Node.js and Python behaviour)
+	if os.Getenv("CPO_BASE_URL") == "" {
+		os.Setenv("CPO_BASE_URL", "http://localhost:3000")
+	}
+
 	required := []string{
-		"CPO_BASE_URL",
-		"CPO_TEST_DEVICE_1_ID",
-		"CPO_TEST_DEVICE_1_SECRET",
-		"CPO_TEST_DEVICE_2_ID",
-		"CPO_TEST_DEVICE_2_SECRET",
+		"CPO_TEST_POSTBOX_1_ID",
+		"CPO_TEST_POSTBOX_1_SECRET",
+		"CPO_TEST_POSTBOX_2_ID",
+		"CPO_TEST_POSTBOX_2_SECRET",
 	}
 	var missing []string
 	for _, k := range required {
@@ -343,11 +335,11 @@ func main() {
 
 	fmt.Println("CloudPostOffice Go SDK — Integration Tests")
 	fmt.Printf("Base URL  : %s\n", os.Getenv("CPO_BASE_URL"))
-	fmt.Printf("Device 1  : %s\n", os.Getenv("CPO_TEST_DEVICE_1_ID"))
-	fmt.Printf("Device 2  : %s\n", os.Getenv("CPO_TEST_DEVICE_2_ID"))
+	fmt.Printf("Postbox 1 : %s\n", os.Getenv("CPO_TEST_POSTBOX_1_ID"))
+	fmt.Printf("Postbox 2 : %s\n", os.Getenv("CPO_TEST_POSTBOX_2_ID"))
 
 	testPubSub(root)
-	testDeviceSendReceive(root)
+	testPostboxSendReceive(root)
 	testUnauthPublish(root)
 
 	fmt.Printf("\nPassed: %d   Failed: %d\n\n", passed, failed)

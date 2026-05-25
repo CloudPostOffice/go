@@ -12,28 +12,28 @@ import (
 	"os/signal"
 	"syscall"
 
-	cpo "github.com/CloudPostOffice/go-sdk"
+	cpo "github.com/CloudPostOffice/go"
 )
 
 func main() {
-	baseURL := envOrDefault("CPO_BASE_URL", "https://cloudpostoffice.com")
-	deviceID := requireEnv("CPO_TEST_DEVICE_2_ID")
-	deviceSecret := requireEnv("CPO_TEST_DEVICE_2_SECRET")
+	baseURL := envOrDefault("CPO_BASE_URL", "http://localhost:3000")
+	postboxID := requireEnv("CPO_TEST_POSTBOX_2_ID")
+	postboxSecret := requireEnv("CPO_TEST_POSTBOX_2_SECRET")
 
 	if err := cpo.Configure(cpo.Config{BaseURL: baseURL}); err != nil {
 		fmt.Fprintln(os.Stderr, "Configure error:", err)
 		os.Exit(1)
 	}
 
-	fmt.Printf("Connecting as device: %s\n", deviceID)
-	d2, err := cpo.NewDevice(deviceID, deviceSecret)
+	fmt.Printf("Connecting as postbox: %s\n", postboxID)
+	p2, err := cpo.NewPostbox(postboxID, postboxSecret)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "NewDevice error:", err)
+		fmt.Fprintln(os.Stderr, "NewPostbox error:", err)
 		os.Exit(1)
 	}
 
 	fmt.Println("Authenticating and subscribing...")
-	if err := d2.Subscribe("topic-news", func(topic string, msg interface{}) {
+	if err := p2.Subscribe("topic-news", func(topic string, msg interface{}) {
 		fmt.Printf("%s :-> %v\n", topic, msg)
 	}); err != nil {
 		fmt.Fprintln(os.Stderr, "Subscribe failed:", err)
@@ -44,7 +44,7 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
-	d2.Disconnect()
+	p2.Disconnect()
 }
 
 func envOrDefault(key, def string) string {

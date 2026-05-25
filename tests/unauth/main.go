@@ -1,6 +1,6 @@
-// unauth verifies that a device CANNOT publish to topics outside its project.
+// unauth verifies that a postbox CANNOT publish to topics outside its project.
 //
-// Authenticates as device-1 (gets a real JWT), then connects with a raw MQTT
+// Authenticates as postbox-1 (gets a real JWT), then connects with a raw MQTT
 // client and tries to publish to a fake topic that is outside the allowed ACL.
 //
 // Expected result: the broker rejects the publish or disconnects the client.
@@ -25,17 +25,17 @@ import (
 )
 
 const (
-	fakeTopic = "fake-account/fake-project/devices/victim-device"
+	fakeTopic  = "fake-account/fake-project/postboxes/victim-postbox"
 	brokerPort = 8883
 )
 
 func main() {
-	baseURL := envOrDefault("CPO_BASE_URL", "https://cloudpostoffice.com")
-	deviceID := requireEnv("CPO_TEST_DEVICE_1_ID")
-	deviceSecret := requireEnv("CPO_TEST_DEVICE_1_SECRET")
+	baseURL := envOrDefault("CPO_BASE_URL", "http://localhost:3000")
+	postboxID := requireEnv("CPO_TEST_POSTBOX_1_ID")
+	postboxSecret := requireEnv("CPO_TEST_POSTBOX_1_SECRET")
 
-	fmt.Printf("Authenticating as: %s\n", deviceID)
-	auth, err := authenticate(baseURL, deviceID, deviceSecret)
+	fmt.Printf("Authenticating as: %s\n", postboxID)
+	auth, err := authenticate(baseURL, postboxID, postboxSecret)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Auth error:", err)
 		os.Exit(1)
@@ -46,12 +46,12 @@ func main() {
 	broker, _ := auth["broker"].(string)
 	token, _ := auth["token"].(string)
 
-	resultCh := make(chan bool, 1) // true = PASS, false = FAIL
+	resultCh := make(chan bool, 1)
 
 	opts := mqtt.NewClientOptions()
 	opts.AddBroker(fmt.Sprintf("ssl://%s:%d", broker, brokerPort))
 	opts.SetClientID(fmt.Sprintf("test-unauth-%d", time.Now().UnixMilli()))
-	opts.SetUsername(deviceID)
+	opts.SetUsername(postboxID)
 	opts.SetPassword(token)
 	opts.SetTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12})
 	opts.SetAutoReconnect(false)
@@ -95,7 +95,6 @@ func main() {
 			client.Disconnect(250)
 			os.Exit(0)
 		}
-		// Check if broker disconnected us after the publish
 		select {
 		case pass := <-resultCh:
 			if pass {
@@ -119,10 +118,10 @@ func main() {
 	}
 }
 
-func authenticate(baseURL, deviceID, deviceSecret string) (map[string]interface{}, error) {
+func authenticate(baseURL, postboxID, postboxSecret string) (map[string]interface{}, error) {
 	body, _ := json.Marshal(map[string]string{
-		"deviceId":     deviceID,
-		"deviceSecret": deviceSecret,
+		"postboxId":     postboxID,
+		"postboxSecret": postboxSecret,
 	})
 	req, err := http.NewRequest(http.MethodPost, baseURL+"/api/authenticate", bytes.NewReader(body))
 	if err != nil {

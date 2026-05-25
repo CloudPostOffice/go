@@ -1,18 +1,18 @@
 // Package cloudpostoffice is the Go SDK for CloudPostOffice — super-simple
-// messaging for AI agents, apps, and devices.
+// messaging for AI agents, apps, and IoT devices.
 //
 // Quick start:
 //
-//	d1, _ := cloudpostoffice.NewDevice("device-1", "your-secret")
-//	d2, _ := cloudpostoffice.NewDevice("device-2", "your-secret")
+//	p1, _ := cloudpostoffice.NewPostbox("proj-xxx--postbox-1", "your-secret")
+//	p2, _ := cloudpostoffice.NewPostbox("proj-xxx--postbox-2", "your-secret")
 //
 //	// Direct messaging
-//	d2.Listen(func(msg map[string]interface{}) { fmt.Println(msg) })
-//	d1.Send("device-2", "hello")
+//	p2.Listen(func(msg map[string]interface{}) { fmt.Println(msg) })
+//	p1.Send("proj-xxx--postbox-2", "hello")
 //
 //	// Pub/Sub
-//	d1.Subscribe("news", func(topic string, msg interface{}) { fmt.Println(topic, msg) })
-//	d2.Publish("news", "CloudPostOffice is alive!")
+//	p1.Subscribe("news", func(topic string, msg interface{}) { fmt.Println(topic, msg) })
+//	p2.Publish("news", "CloudPostOffice is alive!")
 package cloudpostoffice
 
 import (
@@ -32,58 +32,63 @@ type Config struct {
 var (
 	mu             sync.Mutex
 	sdkBaseURL     = "https://cloudpostoffice.com"
-	defaultDevice  *Device
+	defaultPostbox *Postbox
 	localhostRE    = regexp.MustCompile(`^https?://(localhost|127\.0\.0\.1)(:\d+)?`)
 )
 
-// NewDevice creates a device handle. Automatically authenticates and connects
+// NewPostbox creates a postbox handle. Automatically authenticates and connects
 // to the MQTT broker on first use — no manual setup required.
 //
-// The first device created becomes the default for top-level
+// The first postbox created becomes the default for top-level
 // Publish() / Subscribe() calls.
-func NewDevice(deviceID, deviceSecret string) (*Device, error) {
-	if deviceID == "" || deviceSecret == "" {
-		return nil, fmt.Errorf("NewDevice() requires both a deviceID and a deviceSecret")
+func NewPostbox(postboxID, postboxSecret string) (*Postbox, error) {
+	if postboxID == "" || postboxSecret == "" {
+		return nil, fmt.Errorf("NewPostbox() requires both a postboxID and a postboxSecret")
 	}
 	mu.Lock()
 	baseURL := sdkBaseURL
 	mu.Unlock()
 
-	d := newDevice(deviceID, deviceSecret, baseURL)
+	p := newPostbox(postboxID, postboxSecret, baseURL)
 
 	mu.Lock()
-	if defaultDevice == nil {
-		defaultDevice = d
+	if defaultPostbox == nil {
+		defaultPostbox = p
 	}
 	mu.Unlock()
-	return d, nil
+	return p, nil
 }
 
-// Publish publishes a message to a named topic using the default device.
-// Call NewDevice() at least once before using this function.
+// NewDevice is a backward-compatible alias for NewPostbox.
+func NewDevice(deviceID, deviceSecret string) (*Postbox, error) {
+	return NewPostbox(deviceID, deviceSecret)
+}
+
+// Publish publishes a message to a named topic using the default postbox.
+// Call NewPostbox() at least once before using this function.
 func Publish(topicName string, message interface{}) error {
 	mu.Lock()
-	d := defaultDevice
+	p := defaultPostbox
 	mu.Unlock()
-	if d == nil {
-		return fmt.Errorf("call NewDevice() before Publish()")
+	if p == nil {
+		return fmt.Errorf("call NewPostbox() before Publish()")
 	}
-	return d.Publish(topicName, message)
+	return p.Publish(topicName, message)
 }
 
-// Subscribe subscribes to a named topic using the default device.
-// Call NewDevice() at least once before using this function.
+// Subscribe subscribes to a named topic using the default postbox.
+// Call NewPostbox() at least once before using this function.
 func Subscribe(topicName string, callback TopicHandler) error {
 	mu.Lock()
-	d := defaultDevice
+	p := defaultPostbox
 	mu.Unlock()
-	if d == nil {
-		return fmt.Errorf("call NewDevice() before Subscribe()")
+	if p == nil {
+		return fmt.Errorf("call NewPostbox() before Subscribe()")
 	}
-	return d.Subscribe(topicName, callback)
+	return p.Subscribe(topicName, callback)
 }
 
-// Configure overrides SDK-level options. Call before creating any devices.
+// Configure overrides SDK-level options. Call before creating any postboxes.
 func Configure(cfg Config) error {
 	if cfg.BaseURL == "" {
 		return nil

@@ -21,7 +21,7 @@ const (
 	backoffMax  = 60 * time.Second
 )
 
-// MessageHandler is a callback for direct device messages.
+// MessageHandler is a callback for direct postbox messages.
 // The map contains "from" (string), "msg" (any), and "ts" (float64).
 type MessageHandler func(msg map[string]interface{})
 
@@ -40,37 +40,43 @@ type authResponse struct {
 	ClientID string `json:"clientId"`
 }
 
-// Device is a handle for a single CloudPostOffice device.
+// Postbox is a handle for a single CloudPostOffice postbox.
 //
 // Authenticates automatically on first use and maintains a persistent MQTT
 // connection with automatic reconnection and token refresh.
-type Device struct {
+type Postbox struct {
 	id      string
 	secret  string
 	baseURL string
 
-	mu            sync.Mutex
-	mqttClient    mqtt.Client
-	auth          *authResponse
-	accountRef    string
-	projectID     string
-	subscriptions []subscription
+	mu                    sync.Mutex
+	mqttClient            mqtt.Client
+	auth                  *authResponse
+	accountRef            string
+	projectID             string
+	subscriptions         []subscription
 	intentionalDisconnect bool
 
-	// connReady is closed once the first MQTT connection is established
-	// (or when a fatal connection error occurs).
 	connStarted bool
 	connReady   chan struct{}
 	connErr     error
 }
 
-func newDevice(id, secret, baseURL string) *Device {
-	return &Device{
+// Device is a backward-compatible alias for Postbox.
+type Device = Postbox
+
+func newPostbox(id, secret, baseURL string) *Postbox {
+	return &Postbox{
 		id:        id,
 		secret:    secret,
 		baseURL:   strings.TrimRight(baseURL, "/"),
 		connReady: make(chan struct{}),
 	}
+}
+
+// newDevice is a backward-compatible alias for newPostbox.
+func newDevice(id, secret, baseURL string) *Postbox {
+	return newPostbox(id, secret, baseURL)
 }
 
 // parseClientID splits "accountRef:projectId:..." into accountRef and projectID.
@@ -83,7 +89,7 @@ func parseClientID(clientID string) (accountRef, projectID string, err error) {
 }
 
 // validateTopicName checks that name doesn't contain reserved MQTT characters.
-func (d *Device) validateTopicName(name string) error {
+func (p *Postbox) validateTopicName(name string) error {
 	if name == "" {
 		return fmt.Errorf("topic name must be a non-empty string")
 	}
@@ -98,36 +104,36 @@ func (d *Device) validateTopicName(name string) error {
 	return nil
 }
 
-// Send sends a direct message to another device on the same account/project.
+// Send sends a direct message to another postbox on the same account/project.
 // msg can be any JSON-serialisable value.
-func (d *Device) Send(to string, msg interface{}) error {
+func (p *Postbox) Send(to string, msg interface{}) error {
 	if to == "" {
-		return fmt.Errorf(`Send() requires a non-empty "to" device ID`)
+		return fmt.Errorf(`Send() requires a non-empty "to" postbox ID`)
 	}
-	if err := d.ensureConnected(); err != nil {
+	if err := p.ensureConnected(); err != nil {
 		return err
 	}
-	topic := d.buildTopic("devices/" + to)
+	topic := p.buildTopic("postboxes/" + to)
 	payload, err := json.Marshal(map[string]interface{}{
-		"from": d.id,
+		"from": p.id,
 		"msg":  msg,
 		"ts":   time.Now().UnixMilli(),
 	})
 	if err != nil {
 		return fmt.Errorf("failed to marshal message: %w", err)
 	}
-	return d.mqttPublish(topic, string(payload))
+	return p.mqttPublish(topic, string(payload))
 }
 
-// Listen registers a callback for messages addressed to this device.
+// Listen registers a callback for messages addressed to this postbox.
 // The callback receives a map with "from", "msg", and "ts" keys.
 // May be called multiple times to add multiple handlers.
-func (d *Device) Listen(callback MessageHandler) error {
-	if err := d.ensureConnected(); err != nil {
+func (p *Postbox) Listen(callback MessageHandler) error {
+	if err := p.ensureConnected(); err != nil {
 		return err
 	}
-	topic := d.buildTopic("devices/" + d.id)
-	return d.mqttSubscribe(topic, func(msg interface{}) {
+	topic := p.buildTopic("postboxes/" + p.id)
+	return p.mqttSubscribe(topic, func(msg interface{}) {
 		if m, ok := msg.(map[string]interface{}); ok {
 			callback(m)
 		}
@@ -136,14 +142,14 @@ func (d *Device) Listen(callback MessageHandler) error {
 
 // Publish publishes a message to a named topic.
 // Topic names must not contain "/", "+", "#", or "--".
-func (d *Device) Publish(topicName string, message interface{}) error {
-	if err := d.validateTopicName(topicName); err != nil {
+func (p *Postbox) Publish(topicName string, message interface{}) error {
+	if err := p.validateTopicName(topicName); err != nil {
 		return err
 	}
-	if err := d.ensureConnected(); err != nil {
+	if err := p.ensureConnected(); err != nil {
 		return err
 	}
-	topic := d.buildTopic("topic/" + topicName)
+	topic := p.buildTopic("topic/" + topicName)
 	var payload string
 	if s, ok := message.(string); ok {
 		payload = s
@@ -154,31 +160,31 @@ func (d *Device) Publish(topicName string, message interface{}) error {
 		}
 		payload = string(b)
 	}
-	return d.mqttPublish(topic, payload)
+	return p.mqttPublish(topic, payload)
 }
 
 // Subscribe subscribes to a named topic.
 // The callback receives (topicName, message).
 // May be called multiple times to add multiple handlers.
-func (d *Device) Subscribe(topicName string, callback TopicHandler) error {
-	if err := d.validateTopicName(topicName); err != nil {
+func (p *Postbox) Subscribe(topicName string, callback TopicHandler) error {
+	if err := p.validateTopicName(topicName); err != nil {
 		return err
 	}
-	if err := d.ensureConnected(); err != nil {
+	if err := p.ensureConnected(); err != nil {
 		return err
 	}
-	topic := d.buildTopic("topic/" + topicName)
-	return d.mqttSubscribe(topic, func(msg interface{}) {
+	topic := p.buildTopic("topic/" + topicName)
+	return p.mqttSubscribe(topic, func(msg interface{}) {
 		callback(topicName, msg)
 	})
 }
 
 // Disconnect gracefully closes the MQTT connection.
-func (d *Device) Disconnect() {
-	d.mu.Lock()
-	d.intentionalDisconnect = true
-	client := d.mqttClient
-	d.mu.Unlock()
+func (p *Postbox) Disconnect() {
+	p.mu.Lock()
+	p.intentionalDisconnect = true
+	client := p.mqttClient
+	p.mu.Unlock()
 	if client != nil {
 		client.Disconnect(250)
 	}
@@ -186,51 +192,51 @@ func (d *Device) Disconnect() {
 
 // ── Internals ──────────────────────────────────────────────────────────────────
 
-func (d *Device) ensureConnected() error {
-	d.mu.Lock()
-	if !d.connStarted {
-		d.connStarted = true
-		go d.doConnect()
+func (p *Postbox) ensureConnected() error {
+	p.mu.Lock()
+	if !p.connStarted {
+		p.connStarted = true
+		go p.doConnect()
 	}
-	ready := d.connReady
-	d.mu.Unlock()
+	ready := p.connReady
+	p.mu.Unlock()
 
 	select {
 	case <-ready:
 	case <-time.After(connTimeout):
-		return newConnectionTimeoutError(d.id)
+		return newConnectionTimeoutError(p.id)
 	}
 
-	d.mu.Lock()
-	err := d.connErr
-	d.mu.Unlock()
+	p.mu.Lock()
+	err := p.connErr
+	p.mu.Unlock()
 	return err
 }
 
-func (d *Device) doConnect() {
-	auth, err := d.authenticate()
+func (p *Postbox) doConnect() {
+	auth, err := p.authenticate()
 	if err != nil {
-		d.mu.Lock()
-		d.connErr = err
-		d.mu.Unlock()
-		close(d.connReady)
+		p.mu.Lock()
+		p.connErr = err
+		p.mu.Unlock()
+		close(p.connReady)
 		return
 	}
 
 	accountRef, projectID, err := parseClientID(auth.ClientID)
 	if err != nil {
-		d.mu.Lock()
-		d.connErr = err
-		d.mu.Unlock()
-		close(d.connReady)
+		p.mu.Lock()
+		p.connErr = err
+		p.mu.Unlock()
+		close(p.connReady)
 		return
 	}
 
-	d.mu.Lock()
-	d.auth = auth
-	d.accountRef = accountRef
-	d.projectID = projectID
-	d.mu.Unlock()
+	p.mu.Lock()
+	p.auth = auth
+	p.accountRef = accountRef
+	p.projectID = projectID
+	p.mu.Unlock()
 
 	opts := mqtt.NewClientOptions()
 	opts.AddBroker(fmt.Sprintf("ssl://%s:%d", auth.Broker, brokerPort))
@@ -243,90 +249,82 @@ func (d *Device) doConnect() {
 	opts.SetConnectTimeout(connTimeout)
 	opts.SetKeepAlive(30 * time.Second)
 
-	// CredentialsProvider is called before every MQTT connect attempt.
-	// For the initial connection, d.mqttClient is nil — return the stored token.
-	// For reconnects (d.mqttClient is set), refresh the token in case it expired.
 	opts.SetCredentialsProvider(func() (string, string) {
-		d.mu.Lock()
-		client := d.mqttClient
-		currentAuth := d.auth
-		d.mu.Unlock()
+		p.mu.Lock()
+		client := p.mqttClient
+		currentAuth := p.auth
+		p.mu.Unlock()
 
 		if client != nil {
-			// Reconnecting — attempt a token refresh.
-			if newAuth, authErr := d.authenticate(); authErr == nil {
-				d.mu.Lock()
-				d.auth = newAuth
-				d.mu.Unlock()
-				return d.id, newAuth.Token
+			if newAuth, authErr := p.authenticate(); authErr == nil {
+				p.mu.Lock()
+				p.auth = newAuth
+				p.mu.Unlock()
+				return p.id, newAuth.Token
 			}
 		}
-		// Initial connection or token refresh failed — use the stored token.
 		if currentAuth != nil {
-			return d.id, currentAuth.Token
+			return p.id, currentAuth.Token
 		}
-		return d.id, ""
+		return p.id, ""
 	})
 
-	// Re-subscribe all registered topics on every (re)connect.
 	opts.SetOnConnectHandler(func(c mqtt.Client) {
-		d.mu.Lock()
-		subs := make([]subscription, len(d.subscriptions))
-		copy(subs, d.subscriptions)
-		d.mu.Unlock()
+		p.mu.Lock()
+		subs := make([]subscription, len(p.subscriptions))
+		copy(subs, p.subscriptions)
+		p.mu.Unlock()
 		for _, sub := range subs {
 			c.Subscribe(sub.topicFilter, 1, nil) //nolint:errcheck
 		}
 	})
 
 	opts.SetConnectionLostHandler(func(_ mqtt.Client, connErr error) {
-		d.mu.Lock()
-		intentional := d.intentionalDisconnect
-		d.mu.Unlock()
+		p.mu.Lock()
+		intentional := p.intentionalDisconnect
+		p.mu.Unlock()
 		if !intentional {
 			log.Printf("[cloudpostoffice] connection lost: %v; reconnecting...", connErr)
 		}
 	})
 
-	// All incoming messages are routed through dispatch().
 	opts.SetDefaultPublishHandler(func(_ mqtt.Client, m mqtt.Message) {
-		d.dispatch(m)
+		p.dispatch(m)
 	})
 
 	client := mqtt.NewClient(opts)
 	token := client.Connect()
 	if !token.WaitTimeout(connTimeout) {
-		d.mu.Lock()
-		d.connErr = newConnectionTimeoutError(d.id)
-		d.mu.Unlock()
-		close(d.connReady)
+		p.mu.Lock()
+		p.connErr = newConnectionTimeoutError(p.id)
+		p.mu.Unlock()
+		close(p.connReady)
 		return
 	}
 	if connectErr := token.Error(); connectErr != nil {
-		d.mu.Lock()
-		d.connErr = connectErr
-		d.mu.Unlock()
-		close(d.connReady)
+		p.mu.Lock()
+		p.connErr = connectErr
+		p.mu.Unlock()
+		close(p.connReady)
 		return
 	}
 
-	// Store the client before closing connReady so callers see it immediately.
-	d.mu.Lock()
-	d.mqttClient = client
-	d.mu.Unlock()
-	close(d.connReady)
+	p.mu.Lock()
+	p.mqttClient = client
+	p.mu.Unlock()
+	close(p.connReady)
 }
 
-func (d *Device) authenticate() (*authResponse, error) {
+func (p *Postbox) authenticate() (*authResponse, error) {
 	bodyBytes, err := json.Marshal(map[string]string{
-		"deviceId":     d.id,
-		"deviceSecret": d.secret,
+		"postboxId":     p.id,
+		"postboxSecret": p.secret,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal auth request: %w", err)
 	}
 
-	req, err := http.NewRequest(http.MethodPost, d.baseURL+"/api/authenticate", bytes.NewReader(bodyBytes))
+	req, err := http.NewRequest(http.MethodPost, p.baseURL+"/api/authenticate", bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create auth request: %w", err)
 	}
@@ -362,17 +360,17 @@ func (d *Device) authenticate() (*authResponse, error) {
 	return auth, nil
 }
 
-func (d *Device) dispatch(m mqtt.Message) {
+func (p *Postbox) dispatch(m mqtt.Message) {
 	incomingTopic := m.Topic()
 	var payload interface{}
 	if err := json.Unmarshal(m.Payload(), &payload); err != nil {
 		payload = string(m.Payload())
 	}
 
-	d.mu.Lock()
-	subs := make([]subscription, len(d.subscriptions))
-	copy(subs, d.subscriptions)
-	d.mu.Unlock()
+	p.mu.Lock()
+	subs := make([]subscription, len(p.subscriptions))
+	copy(subs, p.subscriptions)
+	p.mu.Unlock()
 
 	for _, sub := range subs {
 		if sub.topicFilter == incomingTopic {
@@ -381,16 +379,16 @@ func (d *Device) dispatch(m mqtt.Message) {
 	}
 }
 
-func (d *Device) buildTopic(subtopic string) string {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.accountRef + "/" + d.projectID + "/" + subtopic
+func (p *Postbox) buildTopic(subtopic string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.accountRef + "/" + p.projectID + "/" + subtopic
 }
 
-func (d *Device) mqttPublish(topic, payload string) error {
-	d.mu.Lock()
-	client := d.mqttClient
-	d.mu.Unlock()
+func (p *Postbox) mqttPublish(topic, payload string) error {
+	p.mu.Lock()
+	client := p.mqttClient
+	p.mu.Unlock()
 	if client == nil {
 		return fmt.Errorf("not connected to MQTT broker")
 	}
@@ -399,11 +397,11 @@ func (d *Device) mqttPublish(topic, payload string) error {
 	return token.Error()
 }
 
-func (d *Device) mqttSubscribe(topicFilter string, callback func(interface{})) error {
-	d.mu.Lock()
-	d.subscriptions = append(d.subscriptions, subscription{topicFilter, callback})
-	client := d.mqttClient
-	d.mu.Unlock()
+func (p *Postbox) mqttSubscribe(topicFilter string, callback func(interface{})) error {
+	p.mu.Lock()
+	p.subscriptions = append(p.subscriptions, subscription{topicFilter, callback})
+	client := p.mqttClient
+	p.mu.Unlock()
 
 	if client != nil {
 		token := client.Subscribe(topicFilter, 1, nil)

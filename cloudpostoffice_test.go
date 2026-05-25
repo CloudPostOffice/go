@@ -7,24 +7,24 @@ import (
 // ── validateTopicName ─────────────────────────────────────────────────────────
 
 func TestValidateTopicName_Valid(t *testing.T) {
-	d := &Device{}
+	p := &Postbox{}
 	validNames := []string{"news", "topic-abc", "sensor1", "hello_world", "a", "abc123"}
 	for _, name := range validNames {
-		if err := d.validateTopicName(name); err != nil {
+		if err := p.validateTopicName(name); err != nil {
 			t.Errorf("validateTopicName(%q): expected valid, got error: %v", name, err)
 		}
 	}
 }
 
 func TestValidateTopicName_Empty(t *testing.T) {
-	d := &Device{}
-	if err := d.validateTopicName(""); err == nil {
+	p := &Postbox{}
+	if err := p.validateTopicName(""); err == nil {
 		t.Error("validateTopicName empty string: expected error, got nil")
 	}
 }
 
 func TestValidateTopicName_ReservedChars(t *testing.T) {
-	d := &Device{}
+	p := &Postbox{}
 	cases := []struct {
 		name string
 		desc string
@@ -39,7 +39,7 @@ func TestValidateTopicName_ReservedChars(t *testing.T) {
 		{"--", "only double dash"},
 	}
 	for _, tc := range cases {
-		if err := d.validateTopicName(tc.name); err == nil {
+		if err := p.validateTopicName(tc.name); err == nil {
 			t.Errorf("validateTopicName(%q) [%s]: expected error, got nil", tc.name, tc.desc)
 		}
 	}
@@ -55,21 +55,21 @@ func TestParseClientID(t *testing.T) {
 		wantErr    bool
 	}{
 		// Standard 3-part clientId
-		{"acct1:proj-abc:device-1", "acct1", "proj-abc", false},
+		{"acct1:proj-abc:proj-abc--postbox-1", "acct1", "proj-abc", false},
 		// Realistic values matching the live API format
-		{"a1b2c3:proj-djsa1qqo:proj-djsa1qqo--device-1", "a1b2c3", "proj-djsa1qqo", false},
-		// Extra colons in the deviceId part must not pollute account_ref or projectId
-		{"acct:proj:device:with:extra:colons", "acct", "proj", false},
+		{"a1b2c3:proj-djsa1qqo:proj-djsa1qqo--postbox-1", "a1b2c3", "proj-djsa1qqo", false},
+		// Extra colons in the postboxId part must not pollute account_ref or projectId
+		{"acct:proj:postbox:with:extra:colons", "acct", "proj", false},
 		// Short but valid
-		{"ref99:projX:devY", "ref99", "projX", false},
+		{"ref99:projX:projX--postbox-1", "ref99", "projX", false},
 		// Invalid: only one segment
 		{"only-one-part", "", "", true},
 		// Invalid: empty string
 		{"", "", "", true},
 		// Invalid: empty first segment
-		{":proj:dev", "", "", true},
+		{":proj:postbox", "", "", true},
 		// Invalid: empty second segment
-		{"acct::dev", "", "", true},
+		{"acct::postbox", "", "", true},
 	}
 
 	for _, tc := range cases {
@@ -90,7 +90,6 @@ func TestParseClientID(t *testing.T) {
 		if projectID != tc.projectID {
 			t.Errorf("parseClientID(%q): projectID = %q, want %q", tc.input, projectID, tc.projectID)
 		}
-		// The topic prefix must never contain a colon
 		prefix := accountRef + "/" + projectID
 		for _, ch := range prefix {
 			if ch == ':' {
@@ -116,16 +115,15 @@ func TestConfigure_ValidURLs(t *testing.T) {
 			t.Errorf("Configure(%q): unexpected error: %v", url, err)
 		}
 	}
-	// Reset to default
 	_ = Configure(Config{BaseURL: "https://cloudpostoffice.com"})
 }
 
 func TestConfigure_InvalidURLs(t *testing.T) {
 	invalidURLs := []string{
-		"http://cloudpostoffice.com", // http:// but not localhost
+		"http://cloudpostoffice.com",
 		"http://example.com",
 		"ftp://example.com",
-		"cloudpostoffice.com", // no scheme
+		"cloudpostoffice.com",
 		"//cloudpostoffice.com",
 	}
 	for _, url := range invalidURLs {
@@ -136,42 +134,41 @@ func TestConfigure_InvalidURLs(t *testing.T) {
 }
 
 func TestConfigure_EmptyBaseURL(t *testing.T) {
-	// Empty BaseURL is a no-op — should not return an error
 	if err := Configure(Config{}); err != nil {
 		t.Errorf("Configure({}): unexpected error: %v", err)
 	}
 }
 
-// ── NewDevice ─────────────────────────────────────────────────────────────────
+// ── NewPostbox ────────────────────────────────────────────────────────────────
 
-func TestNewDevice_MissingCredentials(t *testing.T) {
+func TestNewPostbox_MissingCredentials(t *testing.T) {
 	cases := []struct{ id, secret string }{
 		{"", "secret"},
-		{"device-1", ""},
+		{"proj-xxx--postbox-1", ""},
 		{"", ""},
 	}
 	for _, tc := range cases {
-		_, err := NewDevice(tc.id, tc.secret)
+		_, err := NewPostbox(tc.id, tc.secret)
 		if err == nil {
-			t.Errorf("NewDevice(%q, %q): expected error, got nil", tc.id, tc.secret)
+			t.Errorf("NewPostbox(%q, %q): expected error, got nil", tc.id, tc.secret)
 		}
 	}
 }
 
-func TestNewDevice_ValidCredentials(t *testing.T) {
-	d, err := NewDevice("device-1", "secret-123")
+func TestNewPostbox_ValidCredentials(t *testing.T) {
+	p, err := NewPostbox("proj-xxx--postbox-1", "secret-123")
 	if err != nil {
-		t.Fatalf("NewDevice: unexpected error: %v", err)
+		t.Fatalf("NewPostbox: unexpected error: %v", err)
 	}
-	if d == nil {
-		t.Fatal("NewDevice: returned nil device")
+	if p == nil {
+		t.Fatal("NewPostbox: returned nil postbox")
 	}
 }
 
 // ── buildTopic ────────────────────────────────────────────────────────────────
 
 func TestBuildTopic(t *testing.T) {
-	d := &Device{
+	p := &Postbox{
 		accountRef: "ref99",
 		projectID:  "projX",
 	}
@@ -179,12 +176,12 @@ func TestBuildTopic(t *testing.T) {
 		subtopic string
 		want     string
 	}{
-		{"devices/device-1", "ref99/projX/devices/device-1"},
+		{"postboxes/proj-xxx--postbox-1", "ref99/projX/postboxes/proj-xxx--postbox-1"},
 		{"topic/news", "ref99/projX/topic/news"},
 		{"topic/alerts", "ref99/projX/topic/alerts"},
 	}
 	for _, tc := range cases {
-		got := d.buildTopic(tc.subtopic)
+		got := p.buildTopic(tc.subtopic)
 		if got != tc.want {
 			t.Errorf("buildTopic(%q) = %q, want %q", tc.subtopic, got, tc.want)
 		}
@@ -194,8 +191,8 @@ func TestBuildTopic(t *testing.T) {
 // ── Send validation ───────────────────────────────────────────────────────────
 
 func TestSend_EmptyTo(t *testing.T) {
-	d := &Device{}
-	err := d.Send("", "hello")
+	p := &Postbox{}
+	err := p.Send("", "hello")
 	if err == nil {
 		t.Error("Send(\"\", ...) expected error, got nil")
 	}
@@ -204,10 +201,10 @@ func TestSend_EmptyTo(t *testing.T) {
 // ── Publish validation ────────────────────────────────────────────────────────
 
 func TestPublish_InvalidTopicName(t *testing.T) {
-	d := &Device{}
+	p := &Postbox{}
 	invalidTopics := []string{"", "a/b", "a+b", "a#b", "a--b"}
 	for _, topic := range invalidTopics {
-		if err := d.Publish(topic, "message"); err == nil {
+		if err := p.Publish(topic, "message"); err == nil {
 			t.Errorf("Publish(%q, ...) expected error, got nil", topic)
 		}
 	}
@@ -216,10 +213,10 @@ func TestPublish_InvalidTopicName(t *testing.T) {
 // ── Subscribe validation ──────────────────────────────────────────────────────
 
 func TestSubscribe_InvalidTopicName(t *testing.T) {
-	d := &Device{}
+	p := &Postbox{}
 	invalidTopics := []string{"", "a/b", "a+b", "a#b", "a--b"}
 	for _, topic := range invalidTopics {
-		if err := d.Subscribe(topic, func(string, interface{}) {}); err == nil {
+		if err := p.Subscribe(topic, func(string, interface{}) {}); err == nil {
 			t.Errorf("Subscribe(%q, ...) expected error, got nil", topic)
 		}
 	}

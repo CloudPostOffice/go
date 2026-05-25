@@ -1,9 +1,9 @@
-// device2 listens for direct messages.
-// Start this before tests/device1.
+// postbox2 listens for direct messages.
+// Start this before tests/postbox1.
 //
 // Usage:
 //
-//	go run ./tests/device2
+//	go run ./tests/postbox2
 package main
 
 import (
@@ -12,39 +12,39 @@ import (
 	"os/signal"
 	"syscall"
 
-	cpo "github.com/CloudPostOffice/go-sdk"
+	cpo "github.com/CloudPostOffice/go"
 )
 
 func main() {
-	baseURL := envOrDefault("CPO_BASE_URL", "https://cloudpostoffice.com")
-	deviceID := requireEnv("CPO_TEST_DEVICE_2_ID")
-	deviceSecret := requireEnv("CPO_TEST_DEVICE_2_SECRET")
+	baseURL := envOrDefault("CPO_BASE_URL", "http://localhost:3000")
+	postboxID := requireEnv("CPO_TEST_POSTBOX_2_ID")
+	postboxSecret := requireEnv("CPO_TEST_POSTBOX_2_SECRET")
 
 	if err := cpo.Configure(cpo.Config{BaseURL: baseURL}); err != nil {
 		fmt.Fprintln(os.Stderr, "Configure error:", err)
 		os.Exit(1)
 	}
 
-	fmt.Printf("Connecting as device: %s\n", deviceID)
-	d2, err := cpo.NewDevice(deviceID, deviceSecret)
+	fmt.Printf("Connecting as postbox: %s\n", postboxID)
+	p2, err := cpo.NewPostbox(postboxID, postboxSecret)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "NewDevice error:", err)
+		fmt.Fprintln(os.Stderr, "NewPostbox error:", err)
 		os.Exit(1)
 	}
 
 	fmt.Println("Authenticating...")
-	if err := d2.Listen(func(msg map[string]interface{}) {
+	if err := p2.Listen(func(msg map[string]interface{}) {
 		fmt.Println("Received:", msg)
 	}); err != nil {
 		fmt.Fprintln(os.Stderr, "Listen error:", err)
 		os.Exit(1)
 	}
-	fmt.Println("Device 2 listening for messages...")
+	fmt.Println("Postbox 2 listening for messages...")
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
-	d2.Disconnect()
+	p2.Disconnect()
 }
 
 func envOrDefault(key, def string) string {

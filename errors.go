@@ -28,10 +28,10 @@ type ConnectionTimeoutError struct {
 	CloudPostOfficeError
 }
 
-func newConnectionTimeoutError(deviceID string) *ConnectionTimeoutError {
+func newConnectionTimeoutError(postboxID string) *ConnectionTimeoutError {
 	return &ConnectionTimeoutError{
 		CloudPostOfficeError: CloudPostOfficeError{
-			msg: fmt.Sprintf("MQTT connection timed out for device %q", deviceID),
+			msg: fmt.Sprintf("MQTT connection timed out for postbox %q", postboxID),
 		},
 	}
 }

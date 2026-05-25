@@ -10,30 +10,30 @@ import (
 	"fmt"
 	"os"
 
-	cpo "github.com/CloudPostOffice/go-sdk"
+	cpo "github.com/CloudPostOffice/go"
 )
 
 func main() {
-	baseURL := envOrDefault("CPO_BASE_URL", "https://cloudpostoffice.com")
-	deviceID := requireEnv("CPO_TEST_DEVICE_1_ID")
-	deviceSecret := requireEnv("CPO_TEST_DEVICE_1_SECRET")
+	baseURL := envOrDefault("CPO_BASE_URL", "http://localhost:3000")
+	postboxID := requireEnv("CPO_TEST_POSTBOX_1_ID")
+	postboxSecret := requireEnv("CPO_TEST_POSTBOX_1_SECRET")
 
 	if err := cpo.Configure(cpo.Config{BaseURL: baseURL}); err != nil {
 		fmt.Fprintln(os.Stderr, "Configure error:", err)
 		os.Exit(1)
 	}
 
-	d1, err := cpo.NewDevice(deviceID, deviceSecret)
+	p1, err := cpo.NewPostbox(postboxID, postboxSecret)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "NewDevice error:", err)
+		fmt.Fprintln(os.Stderr, "NewPostbox error:", err)
 		os.Exit(1)
 	}
 
-	if err := d1.Publish("topic-news", "pub sub message from device 1"); err != nil {
+	if err := p1.Publish("topic-news", "pub sub message from postbox 1"); err != nil {
 		fmt.Fprintln(os.Stderr, "Publish failed:", err)
 		os.Exit(1)
 	}
-	d1.Disconnect()
+	p1.Disconnect()
 	fmt.Println("Published to topic: news")
 }
 
